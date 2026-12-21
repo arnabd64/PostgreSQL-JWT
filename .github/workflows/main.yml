@@ -1,0 +1,75 @@
+name: Test pgjwt.sql
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+  schedule:
+    - cron: "0 3 * * 1" # catch new PostgreSQL minor releases
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: PostgreSQL ${{ matrix.postgres }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        postgres: ["16", "17", "18", "19"]
+
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      # The repository's own Dockerfile installs pgjwt.sql on first start.
+      - name: Build the project image
+        run: docker build --build-arg POSTGRES_TAG=${{ matrix.postgres }} -t pgjwt:ci .
+
+      - name: Build the test image
+        run: docker build -t pgjwt:test - < tests/Dockerfile
+
+      - name: Start PostgreSQL
+        run: |
+          docker run -d --name pgjwt \
+            -e POSTGRES_PASSWORD="$(openssl rand -hex 16)" \
+            -v "$PWD:/work:ro" -w /work \
+            pgjwt:test \
+            postgres -c shared_preload_libraries=plpgsql_check -c plpgsql_check.profiler=on
+
+          # The temporary init server has no TCP listener, so this waits for the real one.
+          for _ in $(seq 60); do
+            docker exec pgjwt pg_isready -q -h 127.0.0.1 -U postgres && exit 0
+            sleep 1
+          done
+          docker logs pgjwt
+          exit 1
+
+      - name: Run tests and coverage gate
+        run: |
+          set -o pipefail
+          docker exec -u postgres pgjwt \
+            sh -c 'pg_prove --verbose -U postgres -d postgres tests/*.sql' 2>&1 | tee results.tap
+
+      - name: Summarise known issues
+        if: always()
+        run: |
+          {
+            echo "### Known issues (PostgreSQL ${{ matrix.postgres }})"
+            echo '```'
+            grep -E '^not ok .*# TODO' results.tap || echo "none"
+            echo '```'
+            if grep -qE '^ok .*# TODO' results.tap; then
+              echo "### TODO tests that now pass: remove the marker"
+              echo '```'
+              grep -E '^ok .*# TODO' results.tap
+              echo '```'
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Server logs
+        if: failure()
+        run: docker logs pgjwt
