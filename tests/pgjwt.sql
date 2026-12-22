@@ -5,6 +5,8 @@ BEGIN;
 CREATE EXTENSION IF NOT EXISTS pgtap;
 SELECT plan(15);
 
+-- GRANT SELECT ON issued TO jwt_consumer;
+
 SELECT has_schema('jwt', 'jwt schema exists');
 SELECT has_table('jwt', 'config', 'configuration table exists');
 SELECT has_table('jwt', 'authorizations', 'authorization table exists');
@@ -21,6 +23,7 @@ VALUES (
     ARRAY['read:profile', 'write:profile']
 );
 
+GRANT SELECT ON issued TO jwt_consumer;
 SET ROLE jwt_issuer;
 CREATE TEMP TABLE issued AS
 SELECT jwt.issue_tokens(
