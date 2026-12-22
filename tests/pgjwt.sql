@@ -51,6 +51,10 @@ DELETE FROM jwt.authorizations WHERE subject = :'sub';
 -- Everything below is rolled back.
 BEGIN;
 CREATE EXTENSION IF NOT EXISTS plpgsql_check;
+-- Newer plpgsql_check versions publish shared statistics only at transaction end.
+-- The coverage gate reads them inside this transaction, so turn that cache off.
+SELECT set_config(name, 'off', true) FROM pg_settings
+WHERE name = 'plpgsql_check.use_lxcache' \g /dev/null
 -- Count coverage from the tests below only.
 SELECT plpgsql_profiler_reset_all() \g /dev/null
 
